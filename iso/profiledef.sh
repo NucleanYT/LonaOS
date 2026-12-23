@@ -11,7 +11,9 @@ arch="x86_64"
 pacman_conf="pacman.conf"
 kernel_params_x86_64="quiet splash loglevel=3 rd.udev.log_level=3 systemd.show_status=false vt.global_cursor_default=0"
 airootfs_image_type="squashfs"
-airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' "${LONA_LEVEL:-19}" '-b' '1M')
+# xz makes the smallest image: a file on a GitHub release can't be bigger than 2 GB
+if [ -n "${LONA_QUICK:-}" ]; then airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '3' '-b' '1M')
+else airootfs_image_tool_options=('-comp' 'xz' '-Xbcj' 'x86' '-b' '1M' '-Xdict-size' '1M'); fi
 file_permissions=(
     ["/etc/shadow"]="0:0:400"
     ["/etc/gshadow"]="0:0:400"

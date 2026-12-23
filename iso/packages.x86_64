@@ -21,6 +21,13 @@ bash-completion
 # LonaOS and its desktop, from packages/
 lonaos
 lode
+lonaos-installer
+greetd
+zram-generator
+grub
+efibootmgr
+os-prober
+squashfs-tools
 # internet, Bluetooth, power
 networkmanager
 wpa_supplicant

@@ -1,0 +1,17 @@
+# The installer. Only on the USB image: an installed LonaOS doesn't have it.
+pkgname=lonaos-installer
+pkgver=$(cat "${LONA_DIR:?build.sh sets this}/VERSION")
+pkgrel=1
+pkgdesc="Installs LonaOS from the USB stick"
+arch=(any)
+url="https://github.com/NucleanYT/LonaOS"
+license=(custom)
+depends=(lonaos python squashfs-tools arch-install-scripts dosfstools e2fsprogs parted sudo)
+
+package() {
+    cd "$LONA_DIR/packages/lonaos-installer/files"
+    install -Dm755 lona-install "$pkgdir/usr/lib/lonaos/lona-install"
+    install -Dm644 Installer.qml "$pkgdir/usr/share/lode/shell/Installer.qml"
+    install -Dm644 lona-installer.desktop "$pkgdir/usr/share/applications/lona-installer.desktop"
+    install -Dm644 lona-installer.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/lona-installer.svg"
+}

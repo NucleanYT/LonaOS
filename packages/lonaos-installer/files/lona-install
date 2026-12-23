@@ -1,0 +1,473 @@
+#!/usr/bin/python3
+"""Installs LonaOS from the USB stick to a disk. The Install LonaOS window (Installer.qml) talks to it.
+
+  lona-install disks          what it could be installed on, as JSON
+  lona-install run < answers  installs. The answers are one JSON object on standard input; progress comes back as one
+                              JSON object per line: {"part": 0.4, "text": "Copying files"}, then {"done": true} or {"error": "..."}
+
+It knows two ways only:
+  "disk"   erase one whole disk
+  "beside" use a piece of a disk that no partition uses. Partitions that exist are never moved, shrunk or deleted.
+Right before writing it looks at the disk again, and stops if it is not exactly the disk the person agreed to.
+"""
+import json, os, re, shutil, subprocess, sys, time
+
+MB = 1024 * 1024
+GB = 1000 ** 3
+SMALLEST = 15 * GB              # a "16 GB" stick fits
+BESIDE = 25 * GB
+BOOT = 1024 * MB
+TARGET = "/run/lona-install/target"
+LOG = "/var/log/lona-install.log"
+ESP = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+UEFI = os.path.isdir("/sys/firmware/efi")
+
+
+class Stop(Exception):
+    """Something the person should read."""
+
+
+def log(text):
+    try:
+        with open(LOG, "a") as f:
+            f.write(time.strftime("%H:%M:%S ") + text.rstrip() + "\n")
+    except OSError:
+        pass
+
+
+def run(*cmd, data=None, ok=False, secret=False):
+    """Runs a command and gives back what it printed. A failing command stops the install, unless ok=True."""
+    log("$ " + " ".join(cmd))
+    p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                       env={**os.environ, "LC_ALL": "C"})
+    if p.stdout and not secret:
+        log(p.stdout[-4000:])
+    if p.returncode and not ok:
+        last = [x for x in p.stdout.strip().splitlines() if x.strip()][-1:] or [""]
+        raise Stop(f"{cmd[0]} didn't work: {last[0][:200]}")
+    return p.stdout if not p.returncode or ok else ""
+
+
+def chroot(*cmd, **more):
+    return run("arch-chroot", TARGET, *cmd, **more)
+
+
+def say(part, text):
+    log(f"--- {text}")
+    print(json.dumps({"part": round(part, 3), "text": text}), flush=True)
+
+
+# ---------------------------------------------------------------- disks
+
+def lsblk(*what):
+    keys = "NAME,PATH,PKNAME,SIZE,TYPE,MODEL,VENDOR,SERIAL,WWN,TRAN,RM,RO,PTTYPE,PTUUID,PARTTYPE,PARTUUID,PARTLABEL,FSTYPE,LABEL,MOUNTPOINTS,START,PARTN,LOG-SEC"
+    p = subprocess.run(["lsblk", "-J", "-b", "-o", keys, *what], stdout=subprocess.PIPE, text=True)
+    return json.loads(p.stdout or '{"blockdevices": []}')["blockdevices"]
+
+
+def below(dev):
+    for c in dev.get("children") or []:
+        yield c
+        yield from below(c)
+
+
+def holds_the_stick(dev):
+    """Is this the disk that LonaOS itself runs from?"""
+    for d in [dev, *below(dev)]:
+        if any(m and m.startswith("/run/archiso") for m in d.get("mountpoints") or []):
+            return True
+        if d.get("label") == "LONAOS" and d.get("fstype") == "iso9660":
+            return True
+    return False
+
+
+def free_pieces(disk):
+    """The pieces of a disk that no partition uses: [(first sector, last sector)], biggest first."""
+    out = subprocess.run(["sfdisk", "-F", disk["path"]], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env={**os.environ, "LC_ALL": "C"}).stdout
+    pieces = [(int(a), int(b)) for a, b in re.findall(r"^\s*(\d+)\s+(\d+)\s+\d+\s+\S+\s*$", out, re.M)]     # start, end, sectors, size
+    return sorted(pieces, key=lambda p: p[0] - p[1])
+
+
+def what_is_it(part):
+    """A partition in words."""
+    fs, label = part.get("fstype") or "", part.get("label") or part.get("partlabel") or ""
+    kind = (part.get("parttype") or "").lower()
+    if kind == ESP: return "Start-up files"
+    if kind == "e3c9e316-0b5c-4db8-817d-f92df00215ae": return "Windows, reserved"
+    if kind == "de94bba4-06d1-4d40-a16a-bfd50179d6ac": return "Windows recovery"
+    if fs == "BitLocker": return "Windows (locked with BitLocker)"
+    if fs == "ntfs": return f"Windows files ({label})" if label else "Windows files"
+    if fs in ("ext4", "btrfs", "xfs", "crypto_LUKS", "f2fs"): return f"Linux ({label})" if label else "Linux"
+    if fs in ("vfat", "exfat"): return f"Files ({label})" if label else "Files"
+    return label or fs or "Unknown"
+
+
+def disks():
+    found = []
+    for d in lsblk():
+        if d["type"] != "disk" or d["ro"] or re.match(r"(zram|loop|ram|sr|fd|mtdblock)", d["name"]) or int(d["size"] or 0) < 1 * GB:
+            continue
+        if holds_the_stick(d):
+            continue
+        parts = [p for p in d.get("children") or [] if p["type"] == "part"]
+        busy = [m for p in [d, *below(d)] for m in p.get("mountpoints") or [] if m]
+        size, sector = int(d["size"]), int(d.get("log-sec") or 512)
+        windows = any(p.get("fstype") in ("ntfs", "BitLocker") for p in parts) and any("indows" in what_is_it(p) for p in parts)
+        pieces = free_pieces(d) if d.get("pttype") == "gpt" else []
+        big = pieces[0] if pieces else None
+        room = (big[1] - big[0] + 1) * sector if big else 0
+        why_not = ""        # why it can't go beside what is there
+        if not parts: why_not = "This disk is empty, so use all of it."
+        elif not UEFI: why_not = "This only works on computers that start with UEFI."
+        elif d.get("pttype") != "gpt": why_not = "This disk uses the old MBR layout, where this isn't safe to do."
+        elif room < BESIDE:
+            why_not = ("There isn't enough unused space (25 GB or more). In Windows, right-click Start, open Disk Management, right-click C:, "
+                       "pick Shrink Volume and free up 30000 MB or more. Then come back here.") if windows else "There isn't enough unused space on it (25 GB or more)."
+        found.append({
+            "path": d["path"], "size": size, "sector": sector,
+            "name": " ".join(x for x in [(d.get("vendor") or "").strip(), (d.get("model") or "").strip()] if x and x != "ATA" and not x.startswith("0x")) or "Disk",
+            "usb": d.get("tran") == "usb" or bool(d.get("rm")),
+            "id": identity(d), "windows": windows, "busy": busy,
+            "problem": "It is in use. Eject it in Files first." if busy else "It is too small: LonaOS needs 16 GB." if size < SMALLEST else "",
+            "parts": [{"what": what_is_it(p), "size": int(p["size"]), "path": p["path"]} for p in parts],
+            "piece": list(big) if big and not why_not else None, "room": room, "whyNot": why_not,
+        })
+    return found
+
+
+def identity(d):
+    """Enough to be sure that it is the same disk, with the same partitions, as a moment ago."""
+    parts = [[p["path"], p.get("start"), p["size"], p.get("partuuid")] for p in d.get("children") or [] if p["type"] == "part"]
+    return json.dumps([d["path"], d["size"], d.get("model"), d.get("serial"), d.get("wwn"), d.get("ptuuid"), parts])
+
+
+def same_disk(path, was):
+    now = next((x for x in disks() if x["path"] == path), None)
+    if not now: raise Stop("The disk isn't there any more. Nothing was changed.")
+    if now["id"] != was: raise Stop("The disk has changed since you picked it. Nothing was changed; go back and pick it again.")
+    if now["problem"]: raise Stop(now["problem"] + " Nothing was changed.")
+    return now
+
+
+def partitions(path):
+    d = next(x for x in lsblk(path) if x["path"] == path)
+    return {int(p["start"]): p for p in d.get("children") or [] if p["type"] == "part"}
+
+
+def settle(path):
+    run("sync")
+    run("partprobe", path, ok=True)
+    run("udevadm", "settle", "--timeout=20", ok=True)
+    time.sleep(1)
+
+
+def whole_disk(disk):
+    path = disk["path"]
+    for p in disk["parts"]: run("wipefs", "-a", p["path"], ok=True)
+    run("wipefs", "-a", path)
+    if UEFI:
+        plan = f"label: gpt\nsize={BOOT // MB}MiB, type=uefi, name=\"LonaOS start-up\"\ntype=linux, name=\"LonaOS\"\n"
+    elif disk["size"] < 2 * 1024 ** 4:
+        plan = "label: dos\ntype=83, bootable\n"
+    else:
+        plan = "label: gpt\nsize=2MiB, type=21686148-6449-6E6F-744E-656564454649\ntype=linux, name=\"LonaOS\"\n"
+    run("sfdisk", "--wipe", "always", "--wipe-partitions", "always", path, data=plan)
+    settle(path)
+    parts = [p for _, p in sorted(partitions(path).items())]
+    root = parts[-1]["path"]
+    esp = parts[0]["path"] if UEFI else None
+    if UEFI: run("mkfs.fat", "-F32", "-n", "LONASTART", esp)
+    run("mkfs.ext4", "-F", "-q", "-L", "LonaOS", root)
+    return root, esp
+
+
+def beside(disk):
+    path, sector = disk["path"], disk["sector"]
+    if not disk["piece"]: raise Stop(disk["whyNot"] or "There is no unused space. Nothing was changed.")
+    start, end = disk["piece"]
+    log(run("sfdisk", "--dump", path))
+    before = partitions(path)
+    # an EFI partition that is there already is shared: LonaOS only adds its own folder
+    esp = next((p["path"] for p in before.values() if (p.get("parttype") or "").lower() == ESP and p.get("fstype") == "vfat"), None)
+    if esp:
+        look = "/run/lona-install/look"
+        os.makedirs(look, exist_ok=True)
+        run("mount", "-o", "ro", esp, look)
+        room = shutil.disk_usage(look).free
+        run("umount", look)
+        if room < 12 * MB: raise Stop("The start-up partition that Windows made is full. Nothing was changed.")
+    align = MB // sector
+    first = (start + align - 1) // align * align
+    last = (end + 1) // align * align - 1
+    plan = ""
+    if not esp:
+        plan += f"start={first}, size={BOOT // sector}, type=uefi, name=\"LonaOS start-up\"\n"
+        first_root = first + BOOT // sector
+    else:
+        first_root = first
+    plan += f"start={first_root}, size={last - first_root + 1}, type=linux, name=\"LonaOS\"\n"
+    run("sfdisk", "--append", "--no-reread", "--wipe-partitions", "always", path, data=plan)
+    settle(path)
+    after = partitions(path)
+    for s, p in before.items():         # nobody else's partition may have changed
+        q = after.get(s)
+        if not q or q["size"] != p["size"] or q.get("partuuid") != p.get("partuuid"):
+            raise Stop("The partitions are not as expected, so nothing was formatted. Please don't restart yet, and report this.")
+    if first_root not in after or first_root in before: raise Stop("The new partition didn't appear. Nothing was formatted.")
+    root = after[first_root]["path"]
+    if not esp:
+        esp = after[first]["path"]
+        run("mkfs.fat", "-F32", "-n", "LONASTART", esp)
+    run("mkfs.ext4", "-F", "-q", "-L", "LonaOS", root)
+    return root, esp
+
+
+# ---------------------------------------------------------------- the system
+
+def put(path, text, mode=0o644):
+    path = TARGET + path
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.islink(path): os.unlink(path)
+    with open(path, "w") as f: f.write(text)
+    os.chmod(path, mode)
+
+
+def remove(*paths):
+    for p in paths:
+        p = TARGET + p
+        if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
+        elif os.path.lexists(p): os.unlink(p)
+
+
+def copy(first, last):
+    image = next((p for p in ("/run/archiso/copytoram/airootfs.sfs", "/run/archiso/bootmnt/lona/x86_64/airootfs.sfs") if os.path.exists(p)), None)
+    if not image: raise Stop("The LonaOS files on the USB stick can't be found.")
+    log("$ unsquashfs " + image)
+    p = subprocess.Popen(["unsquashfs", "-f", "-percentage", "-d", TARGET, image], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    tail, word = [], b""
+    while True:
+        c = p.stdout.read(1)
+        if not c: break
+        if c not in b"\r\n":
+            word += c
+            continue
+        t, word = word.decode(errors="replace").strip(), b""
+        if t.isdigit(): say_part(first + (last - first) * int(t) / 100)
+        elif t: tail = (tail + [t])[-20:]
+    if p.wait():
+        log("\n".join(tail))
+        raise Stop("Copying the files didn't work. The USB stick or the disk may be damaged.")
+
+
+said = [-1.0]
+def say_part(part):
+    if part - said[0] >= 0.005 or part < said[0]:
+        said[0] = part
+        print(json.dumps({"part": round(part, 3)}), flush=True)
+
+
+def tidy_live():
+    """What only the USB stick needs."""
+    remove("/etc/sudoers.d/live", "/etc/systemd/system/getty@tty1.service.d", "/etc/systemd/system/pacman-init.service",
+           "/etc/systemd/system/multi-user.target.wants/pacman-init.service", "/etc/systemd/system/etc-pacman.d-gnupg.mount",
+           "/etc/systemd/journald.conf.d/live.conf", "/etc/mkinitcpio.conf.d/archiso.conf", "/etc/machine-id", "/var/lib/dbus/machine-id")
+    chroot("userdel", "-r", "lona", ok=True)
+    remove("/home/lona")
+    run("systemd-machine-id-setup", f"--root={TARGET}")
+    chroot("pacman", "-Rns", "--noconfirm", "lonaos-installer", "mkinitcpio-archiso", ok=True)
+
+
+def settings(a):
+    put("/etc/hostname", a["computer"] + "\n")
+    put("/etc/locale.gen", "".join(f"{x} UTF-8\n" for x in dict.fromkeys(["en_US.UTF-8", a["language"]])))
+    put("/etc/locale.conf", f"LANG={a['language']}\n")
+    chroot("locale-gen")
+    layouts = ",".join(a["layouts"])
+    toggle = "grp:alt_shift_toggle" if "," in layouts else ""
+    console = {"gb": "uk", "br": "br-abnt2", "se": "sv-latin1", "dk": "dk", "pt": "pt-latin1", "ch": "sg"}.get(a["layouts"][0], a["layouts"][0])
+    if not re.fullmatch(r"us|uk|de|fr|es|it|br-abnt2|sv-latin1|dk|pt-latin1|no|fi|pl|hu|nl|sg", console): console = "us"
+    put("/etc/vconsole.conf", f"KEYMAP={console}\nXKBLAYOUT={layouts}\n" + (f"XKBOPTIONS={toggle}\n" if toggle else ""))
+    put("/etc/X11/xorg.conf.d/00-keyboard.conf",
+        f'Section "InputClass"\n    Identifier "system-keyboard"\n    MatchIsKeyboard "on"\n    Option "XkbLayout" "{layouts}"\n    Option "XkbOptions" "{toggle}"\nEndSection\n')
+    remove("/etc/localtime")
+    os.symlink("/usr/share/zoneinfo/" + a["zone"], TARGET + "/etc/localtime")
+    # Windows keeps the clock of the computer in local time; next to Windows, do the same, so neither shows a wrong time
+    put("/etc/adjtime", "0.0 0 0.0\n0\n" + ("LOCAL" if a["localClock"] else "UTC") + "\n")
+
+
+def sources():
+    """Where updates of LonaOS and LoDE come from, next to Arch's own."""
+    path = TARGET + "/etc/pacman.conf"
+    text = open(path).read()
+    if "[lonaos]" not in text:
+        text = text.replace("\n[core]\n", "\n# LonaOS and LoDE themselves\n[lonaos]\nSigLevel = Optional TrustAll\nServer = https://raw.githubusercontent.com/NucleanYT/LonaOS/packages/x86_64\n\n[core]\n", 1)
+        open(path, "w").write(text)
+
+
+def person(a):
+    chroot("useradd", "-m", "-U", "-G", "wheel", "-s", "/usr/bin/bash", "-c", a["name"], a["user"])
+    chroot("chpasswd", data=f"{a['user']}:{a['password']}\n", secret=True)
+    chroot("usermod", "-p", "!*", "root")           # nobody logs in as root; sudo asks for your own password
+    put("/etc/sudoers.d/10-wheel", "# the people who may change the system, after typing their password\n%wheel ALL=(ALL:ALL) ALL\n", 0o440)
+    conf = open(TARGET + "/usr/share/lonaos/greetd.toml").read()
+    if a["autologin"]:
+        conf += f'\n# logs in by itself when the computer starts\n[initial_session]\ncommand = "/usr/bin/lode-session"\nuser = "{a["user"]}"\n'
+    put("/etc/greetd/config.toml", conf)
+    # Arch locks you out for 10 minutes after 3 wrong passwords; this is a computer at home
+    put("/etc/security/faillock.conf", "# after 10 wrong passwords, wait 2 minutes\ndeny = 10\nunlock_time = 120\n")
+    # Wi-Fi networks you joined while trying LonaOS
+    src, dst = "/etc/NetworkManager/system-connections", TARGET + "/etc/NetworkManager/system-connections"
+    if os.path.isdir(src):
+        os.makedirs(dst, exist_ok=True)
+        for f in os.listdir(src):
+            shutil.copy(os.path.join(src, f), dst)
+            os.chmod(os.path.join(dst, f), 0o600)
+
+
+def start_up(a, disk, esp):
+    moving = disk["usb"] and a["way"] == "disk"         # on a stick or outside disk it has to start on any computer
+    here = "" if moving else "autodetect "
+    put("/etc/mkinitcpio.conf.d/lonaos.conf",
+        f"# LonaOS: the start-up logo, and what is needed to find the disk\nHOOKS=(base udev {here}microcode modconf kms keyboard keymap consolefont plymouth block filesystems fsck)\n")
+    kernels = [k for k in os.listdir(TARGET + "/usr/lib/modules") if os.path.exists(f"{TARGET}/usr/lib/modules/{k}/vmlinuz")]
+    if not kernels: raise Stop("The Linux kernel is missing on the USB stick.")
+    for k in kernels:
+        base = open(f"{TARGET}/usr/lib/modules/{k}/pkgbase").read().strip()
+        shutil.copy(f"{TARGET}/usr/lib/modules/{k}/vmlinuz", f"{TARGET}/boot/vmlinuz-{base}")
+    chroot("mkinitcpio", "-P", ok=True)      # it also fails over small things; what counts is that the file is there
+    if not any(f.startswith("initramfs-") for f in os.listdir(TARGET + "/boot")): raise Stop("The start-up files could not be made.")
+
+    basic = "nomodeset" in open("/proc/cmdline").read()
+    extra = " nomodeset module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau" if basic else ""
+    put("/etc/default/grub", f'''# The start-up menu. After a change, run:  sudo grub-mkconfig -o /boot/grub/grub.cfg
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=4
+GRUB_TIMEOUT_STYLE=menu
+GRUB_DISTRIBUTOR="LonaOS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 rd.udev.log_level=3 systemd.show_status=false vt.global_cursor_default=0{extra}"
+GRUB_CMDLINE_LINUX=""
+GRUB_PRELOAD_MODULES="part_gpt part_msdos"
+GRUB_TERMINAL_INPUT=console
+GRUB_GFXMODE=1920x1080,1280x800,1024x768,auto
+GRUB_GFXPAYLOAD_LINUX=keep
+GRUB_THEME="/usr/share/grub/themes/lonaos/theme.txt"
+GRUB_DISABLE_RECOVERY=true
+GRUB_DISABLE_OS_PROBER=false
+''')
+    # 09_lonaos makes the entries for LonaOS; leave out GRUB's own, and the one for every device the computer could start from
+    for f in ("10_linux", "20_linux_xen", "31_efi_bootnext"):
+        if os.path.exists(f"{TARGET}/etc/grub.d/{f}"): os.chmod(f"{TARGET}/etc/grub.d/{f}", 0o644)
+    if UEFI:
+        install = ["grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--bootloader-id=LonaOS", "--recheck"]
+        fallback = os.path.exists(TARGET + "/boot/efi/EFI/BOOT/BOOTX64.EFI")
+        if moving:
+            chroot(*install, "--removable", "--no-nvram")            # this computer's own start-up list stays as it is
+        else:
+            chroot(*install, ok=True)                                # some computers don't let the list be changed...
+            made = os.path.exists(TARGET + "/boot/efi/EFI/LonaOS/grubx64.efi")
+            if not made: raise Stop("The start-up menu could not be installed.")
+            if not fallback: chroot(*install, "--removable", "--no-nvram")      # ...so also put it where every computer looks
+    else:
+        chroot("grub-install", "--target=i386-pc", "--recheck", disk["path"])
+    chroot("grub-mkconfig", "-o", "/boot/grub/grub.cfg")
+    cfg = open(TARGET + "/boot/grub/grub.cfg").read()
+    if UEFI and os.path.exists(TARGET + "/boot/efi/EFI/Microsoft/Boot/bootmgfw.efi") and "bootmgfw.efi" not in cfg:
+        uuid = run("blkid", "-s", "UUID", "-o", "value", esp).strip()
+        put("/etc/grub.d/12_windows", f'''#!/bin/sh
+cat <<'X'
+menuentry "Windows" --class windows {{
+    search --no-floppy --fs-uuid --set=root {uuid}
+    chainloader /EFI/Microsoft/Boot/bootmgfw.efi
+}}
+X
+''', 0o755)
+        chroot("grub-mkconfig", "-o", "/boot/grub/grub.cfg")
+    if "vmlinuz-linux" not in open(TARGET + "/boot/grub/grub.cfg").read(): raise Stop("The start-up menu could not be made.")
+
+
+def check(a):
+    """Never trust the window: look at every answer again."""
+    if a.get("way") not in ("disk", "beside"): raise Stop("No disk was picked.")
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", a.get("user", "")) or a["user"] in ("root", "lona", "greeter", "nobody"): raise Stop("That user name can't be used.")
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", a.get("computer", "")): raise Stop("That computer name can't be used.")
+    if not a.get("password") or re.search(r"[\n\r\0]", a["password"]): raise Stop("A password is needed.")
+    a["name"] = re.sub(r"[:,\n\r=]", " ", a.get("name") or "").strip() or a["user"]
+    if not re.fullmatch(r"[a-z]{2,3}_[A-Z]{2}\.UTF-8", a.get("language", "")): raise Stop("That language isn't known.")
+    if not a.get("layouts") or not all(re.fullmatch(r"[a-z]{2,3}", x) for x in a["layouts"]): raise Stop("That keyboard isn't known.")
+    if ".." in a.get("zone", "..") or not os.path.isfile("/usr/share/zoneinfo/" + a["zone"]): raise Stop("That time zone isn't known.")
+    if a.get("desktop") not in ("", "kde", "gnome", "cinnamon", "xfce"): raise Stop("That desktop isn't known.")
+
+
+def install(a):
+    check(a)
+    say(0.0, "Checking the disk")
+    disk = same_disk(a["disk"], a["id"])
+    a["localClock"] = disk["windows"] and a["way"] == "beside"
+    os.makedirs(TARGET, exist_ok=True)
+    if os.path.ismount(TARGET): raise Stop("An earlier try is still busy. Restart and try again.")
+    say(0.01, "Preparing the disk")
+    root, esp = whole_disk(disk) if a["way"] == "disk" else beside(disk)
+    try:
+        run("mount", root, TARGET)
+        if esp:
+            os.makedirs(TARGET + "/boot/efi")
+            run("mount", "-o", "umask=0077", esp, TARGET + "/boot/efi")
+        say(0.04, "Copying LonaOS")
+        copy(0.04, 0.62)
+        say(0.63, "Setting up your language and clock")
+        put("/etc/fstab", "# made by the LonaOS installer\n" + run("genfstab", "-U", TARGET))
+        settings(a)
+        say(0.68, "Making your account")
+        tidy_live()
+        person(a)
+        say(0.72, "Preparing updates")
+        chroot("pacman-key", "--init", ok=True)
+        chroot("pacman-key", "--populate", ok=True)
+        sources()
+        for s in ("NetworkManager", "NetworkManager-dispatcher", "bluetooth", "power-profiles-daemon", "systemd-timesyncd", "lona-graphics", "greetd", "fstrim.timer"):
+            chroot("systemctl", "enable", s, ok=True)
+        chroot("systemctl", "set-default", "graphical.target")
+        say(0.78, "Making it start")
+        start_up(a, disk, esp)
+        note = ""
+        if a["desktop"]:
+            say(0.86, "Getting the second desktop (this can take a while)")
+            p = subprocess.run(["arch-chroot", TARGET, "/usr/lib/lonaos/lona-desktop", "add", a["desktop"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            log(p.stdout[-6000:])
+            if p.returncode: note = "LonaOS is installed, but the second desktop could not be downloaded. You can add it later in Settings, Second desktop."
+        say(0.97, "Finishing")
+        shutil.copy(LOG, TARGET + LOG)
+        os.chmod(TARGET + LOG, 0o600)
+    finally:
+        run("sync", ok=True)
+        run("umount", "-R", TARGET, ok=True)
+    say(1.0, "LonaOS is installed")
+    print(json.dumps({"done": True, "note": note}), flush=True)
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else ""
+    if what == "disks":
+        print(json.dumps({"uefi": UEFI, "disks": disks()}))
+        return 0
+    if what != "run":
+        print(__doc__)
+        return 2
+    if os.geteuid() != 0:
+        print(json.dumps({"error": "This has to run as root."}))
+        return 1
+    try:
+        install(json.load(sys.stdin))
+        return 0
+    except Stop as e:
+        log(f"STOPPED: {e}")
+        print(json.dumps({"error": str(e)}), flush=True)
+    except Exception as e:
+        import traceback
+        log(traceback.format_exc())
+        print(json.dumps({"error": f"Something unexpected went wrong: {e}"}), flush=True)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

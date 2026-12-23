@@ -1,0 +1,22 @@
+#!/bin/sh
+# LonaOS in the start-up menu. "Basic graphics" is the way in when a graphics driver doesn't work.
+set -e
+. "$pkgdatadir/grub-mkconfig_lib"
+
+entry() {   # title, id, kernel, more options
+    name=${3#/boot/vmlinuz-}
+    echo "menuentry '$1' --class lonaos --id '$2' {"
+    echo "    set gfxpayload=keep"
+    echo "    insmod gzio"
+    prepare_grub_to_access_device "$(${grub_probe} --target=device /boot)" | sed 's/^/    /'
+    echo "    linux $(make_system_path_relative_to_its_root "$3") root=UUID=$GRUB_DEVICE_UUID rw $GRUB_CMDLINE_LINUX $GRUB_CMDLINE_LINUX_DEFAULT$4"
+    echo "    initrd $(make_system_path_relative_to_its_root "/boot/initramfs-$name.img")"
+    echo "}"
+}
+basic=" nomodeset module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau"
+for k in /boot/vmlinuz-linux /boot/vmlinuz-linux-*; do
+    [ -f "$k" ] && [ -f "/boot/initramfs-${k#/boot/vmlinuz-}.img" ] || continue
+    more=${k#/boot/vmlinuz-linux}; more=${more#-}
+    entry "LonaOS${more:+ ($more kernel)}" "lonaos${more:+-$more}" "$k" ""
+    case "$GRUB_CMDLINE_LINUX_DEFAULT" in *nomodeset*) ;; *) entry "LonaOS with basic graphics${more:+ ($more kernel)}" "basic${more:+-$more}" "$k" "$basic" ;; esac
+done

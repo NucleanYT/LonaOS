@@ -1,0 +1,38 @@
+#!/bin/bash
+# A second desktop next to LoDE. The installer and Settings use this.
+#   lona-desktop list             prints  "id installed|no" for each
+#   lona-desktop add ID           kde, gnome, cinnamon or xfce (needs internet; run it as root)
+#   lona-desktop remove ID        takes it away again; LoDE and your files stay
+set -uo pipefail
+STATE=/var/lib/lonaos; mkdir -p "$STATE" 2>/dev/null || true
+
+what() { case "$1" in
+    kde)      mark=plasmashell;    pkgs=(plasma-desktop plasma-nm plasma-pa plasma-systemmonitor kscreen powerdevil bluedevil kde-gtk-config breeze-gtk xdg-desktop-portal-kde konsole dolphin ark spectacle tesseract-data-eng) ;;
+    gnome)    mark=gnome-shell;    pkgs=(gnome-shell gnome-session gnome-control-center gnome-settings-daemon gnome-console gnome-backgrounds gnome-keyring xdg-desktop-portal-gnome) ;;
+    cinnamon) mark=cinnamon;       pkgs=(cinnamon nemo-fileroller gnome-terminal gnome-keyring xorg-server xorg-xinit) ;;
+    xfce)     mark=xfce4-session;  pkgs=(xfce4 xfce4-pulseaudio-plugin xfce4-notifyd network-manager-applet pavucontrol xorg-server xorg-xinit) ;;
+    *) echo "Choose kde, gnome, cinnamon or xfce." >&2; exit 2 ;;
+esac; }
+
+case "${1:-}" in
+list)
+    for d in kde gnome cinnamon xfce; do what $d; command -v "$mark" >/dev/null && echo "$d installed" || echo "$d no"; done ;;
+add)
+    what "${2:-}"; [ "$(id -u)" = 0 ] || { echo "Run this with sudo." >&2; exit 1; }
+    before=$(mktemp); pacman -Qqe | sort > "$before"
+    # -Syu: Arch wants everything updated together, never just one part
+    pacman -Syu --noconfirm --needed "${pkgs[@]}" || { rm -f "$before"; exit 1; }
+    # remember what came with it, so that "remove" takes away only that
+    pacman -Qqe | sort | comm -13 "$before" - > "$STATE/desktop-$2"; rm -f "$before"
+    # LonaOS has its own login screen
+    for s in sddm gdm lightdm plasmalogin; do systemctl disable $s >/dev/null 2>&1; done
+    systemctl enable greetd >/dev/null 2>&1
+    exit 0 ;;
+remove)
+    what "${2:-}"; [ "$(id -u)" = 0 ] || { echo "Run this with sudo." >&2; exit 1; }
+    [ -s "$STATE/desktop-$2" ] || { echo "This one wasn't added by LonaOS, so remove it with pacman yourself." >&2; exit 1; }
+    mapfile -t gone < <(comm -12 "$STATE/desktop-$2" <(pacman -Qqe | sort))
+    if [ ${#gone[@]} -gt 0 ]; then pacman -Rns "${gone[@]}" || exit 1; fi
+    rm -f "$STATE/desktop-$2" ;;
+*) sed -n '2,5p' "$0"; exit 2 ;;
+esac

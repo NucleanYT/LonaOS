@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Install LonaOS
+Comment=Put LonaOS on this computer
+Icon=lona-installer
+Exec=qs -n -p /usr/share/lode/shell/Installer.qml
+StartupWMClass=lona-installer
+Categories=System;
+Keywords=install;setup;disk;

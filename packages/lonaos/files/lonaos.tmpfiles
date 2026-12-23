@@ -1,0 +1,2 @@
+d /var/cache/lonaos-greeter 0750 greeter greeter -
+d /var/lib/lonaos 0755 root root -
