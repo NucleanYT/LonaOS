@@ -223,7 +223,7 @@ ShellRoot {
                             value: app.layouts[app.layouts.length - 1]
                             onPicked: v => app.layouts = ["us", "gb", "de", "fr", "es", "it", "pt", "br", "se", "no", "dk", "fi", "pl", "cz", "hu", "ro", "hr", "tr", "nl"].includes(v) ? [v] : ["us", v]
                         }
-                        SetPick { text: "Time zone"; options: app.zones.map(z => [z, z.replace(/_/g, " ").replace(/\//g, " / ")]); value: app.zone; none: "Choose" ; onPicked: v => app.zone = v }
+                        SetPick { text: "Time zone"; options: (app.zones.length ? app.zones : app.zone ? [app.zone] : []).map(z => [z, z.replace(/_/g, " ").replace(/\//g, " / ")]); value: app.zone; none: "Choose" ; onPicked: v => app.zone = v }
                     }
                 }
 
@@ -274,8 +274,8 @@ ShellRoot {
                             }
                             Pickable {
                                 visible: !dk.d.problem
-                                title: "Use the whole disk"; danger: true
-                                hint: dk.d.parts.length ? "Erases everything on it" + (dk.d.windows ? ", also Windows and its files" : "") + "." : "The disk is empty."
+                                title: "Use the whole disk"; danger: dk.d.parts.length > 0
+                                hint: dk.d.parts.length ? "Erases everything on it" + (dk.d.windows ? ", also Windows and its files" : "") + "." : "The disk looks empty."
                                 on: app.disk === dk.d.path && app.way === "disk"
                                 onClicked: app.pick(dk.d.path, "disk")
                             }
@@ -323,7 +323,7 @@ ShellRoot {
                         SetRow {
                             text: "What happens to it"
                             // everything that is lost, by name
-                            hint: app.way !== "disk" ? "" : app.picked?.parts.length ? "Gone after this: " + app.picked.parts.map(p => p.what + " " + (p.size >= 1e9 ? app.size(p.size) : Math.round(p.size / 1e6) + " MB")).join(", ") : "The disk is empty now"
+                            hint: app.way !== "disk" ? "" : app.picked?.parts.length ? "Gone after this: " + app.picked.parts.map(p => p.what + " " + (p.size >= 1e9 ? app.size(p.size) : Math.round(p.size / 1e6) + " MB")).join(", ") : "The disk looks empty now"
                             Label { text: app.way === "disk" ? "Everything on it is erased" : "LonaOS goes in the " + app.size(app.picked?.room ?? 0) + " of unused space"; color: app.way === "disk" ? "#b3261e" : Theme.muted; font.weight: app.way === "disk" ? Font.DemiBold : Font.Normal }
                         }
                         SetRow { text: "You"; Label { text: (app.fullName || app.user) + " (" + app.user + ") on " + app.computer; color: Theme.muted } }
@@ -331,9 +331,9 @@ ShellRoot {
                         SetRow { text: "Second desktop"; Label { text: (app.desktopList.find(d => d[0] === app.desktop) ?? ["", ""])[1]; color: Theme.muted } }
                     }
                     Pickable {
-                        visible: app.way === "disk"; danger: true
+                        visible: app.way === "disk"; danger: (app.picked?.parts.length ?? 0) > 0
                         title: "Yes, erase " + (app.picked ? app.picked.name + " (" + app.size(app.picked.size) + ")" : "")
-                        hint: "Files on it can't be brought back."
+                        hint: app.picked?.parts.length ? "Files on it can't be brought back." : "The disk looks empty now."
                         on: app.sure; onClicked: app.sure = !app.sure
                     }
                     SetNote { visible: app.way === "beside" && (app.picked?.windows ?? false); text: "If Windows uses BitLocker, have its recovery key ready: Windows may ask for it once, because the start-up menu changes. You can find it at account.microsoft.com/devices/recoverykey." }

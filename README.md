@@ -1,4 +1,4 @@
-# LonaOS 0.2.0
+# LonaOS 0.2.1
 
 A Linux-based system that feels familiar if you come from Windows. It is Arch Linux underneath, with [LoDE](https://github.com/NucleanYT/LoDE), the Lona Desktop Environment, built in. By the Leshi Company.
 

@@ -110,6 +110,7 @@ def disks():
         if holds_the_stick(d):
             continue
         parts = [p for p in d.get("children") or [] if p["type"] == "part"]
+        bare = not parts and bool(d.get("fstype"))      # files straight on the disk, with no partitions: easily taken for an empty disk
         busy = [m for p in [d, *below(d)] for m in p.get("mountpoints") or [] if m]
         size, sector = int(d["size"]), int(d.get("log-sec") or 512)
         windows = any(p.get("fstype") in ("ntfs", "BitLocker") for p in parts) and any("indows" in what_is_it(p) for p in parts)
@@ -117,7 +118,8 @@ def disks():
         big = pieces[0] if pieces else None
         room = (big[1] - big[0] + 1) * sector if big else 0
         why_not = ""        # why it can't go beside what is there
-        if not parts: why_not = "This disk is empty, so use all of it."
+        if bare: why_not = "Its files take up the whole disk, so nothing fits next to them."
+        elif not parts: why_not = "There is nothing to put it next to, so use all of it."
         elif not UEFI: why_not = "This only works on computers that start with UEFI."
         elif d.get("pttype") != "gpt": why_not = "This disk uses the old MBR layout, where this isn't safe to do."
         elif room < BESIDE:
@@ -129,7 +131,7 @@ def disks():
             "usb": d.get("tran") == "usb" or bool(d.get("rm")),
             "id": identity(d), "windows": windows, "busy": busy,
             "problem": "It is in use. Eject it in Files first." if busy else "It is too small: LonaOS needs 16 GB." if size < SMALLEST else "",
-            "parts": [{"what": what_is_it(p), "size": int(p["size"]), "path": p["path"]} for p in parts],
+            "parts": [{"what": what_is_it(p), "size": int(p["size"]), "path": p["path"]} for p in ([d] if bare else parts)],
             "piece": list(big) if big and not why_not else None, "room": room, "whyNot": why_not,
         })
     return found
@@ -138,7 +140,7 @@ def disks():
 def identity(d):
     """Enough to be sure that it is the same disk, with the same partitions, as a moment ago."""
     parts = [[p["path"], p.get("start"), p["size"], p.get("partuuid")] for p in d.get("children") or [] if p["type"] == "part"]
-    return json.dumps([d["path"], d["size"], d.get("model"), d.get("serial"), d.get("wwn"), d.get("ptuuid"), parts])
+    return json.dumps([d["path"], d["size"], d.get("model"), d.get("serial"), d.get("wwn"), d.get("ptuuid"), d.get("fstype"), parts])
 
 
 def same_disk(path, was):
