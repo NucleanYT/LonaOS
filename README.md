@@ -4,7 +4,11 @@ A Linux-based system that feels familiar if you come from Windows. It is Arch Li
 
 **0.1 starts from a USB stick.** You can try everything without changing your computer. It can't be installed yet: the installer comes in 0.2.
 
-## Make the image
+## Get the ISO
+
+GitHub makes it. Sign in to GitHub, open [the newest run](https://github.com/NucleanYT/LonaOS/actions/workflows/iso.yml) with a green check mark, scroll down to **Artifacts** and click the `.iso`. Each one stays there for 90 days; "Run workflow" on the same page makes a fresh one with the newest packages.
+
+## Or make it yourself
 
 On EndeavourOS, or another system based on Arch, with about 25 GB free:
 
