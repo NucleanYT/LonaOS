@@ -1,0 +1,17 @@
+#!/bin/sh
+# LonaOS comes with NVIDIA's own driver, which only knows cards from 2018 (GTX 16, RTX 20) on.
+# An older NVIDIA card is left without a driver by it, so give that one the open driver "nouveau".
+grep -q "nomodeset" /proc/cmdline && exit 0
+left() {        # an NVIDIA graphics card without a driver
+    for d in /sys/bus/pci/devices/*; do
+        [ "$(cat "$d/vendor")" = 0x10de ] || continue
+        case "$(cat "$d/class")" in 0x03*) [ -e "$d/driver" ] || return 0 ;; esac
+    done
+    return 1
+}
+left || exit 0
+udevadm settle --timeout=15     # its driver may still be loading
+left || exit 0
+echo "NVIDIA's driver doesn't know this card: trying nouveau"
+modprobe nouveau
+exit 0

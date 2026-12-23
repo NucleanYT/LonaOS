@@ -1,0 +1,11 @@
+NAME="LonaOS"
+PRETTY_NAME="LonaOS @VERSION@"
+ID=lonaos
+ID_LIKE=arch
+VERSION_ID="@VERSION@"
+BUILD_ID=rolling
+ANSI_COLOR="1;37"
+HOME_URL="https://github.com/NucleanYT/LonaOS"
+SUPPORT_URL="https://github.com/NucleanYT/LonaOS/issues"
+BUG_REPORT_URL="https://github.com/NucleanYT/LonaOS/issues"
+LOGO=lonaos

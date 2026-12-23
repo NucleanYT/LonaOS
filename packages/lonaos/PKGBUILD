@@ -1,0 +1,22 @@
+# What makes it LonaOS: the name, the start-up screen, and small helpers.
+pkgname=lonaos
+pkgver=$(cat "${LONA_DIR:?build.sh sets this}/VERSION")
+pkgrel=1
+pkgdesc="LonaOS name, logo and start-up screen"
+arch=(any)
+url="https://github.com/NucleanYT/LonaOS"
+license=(custom)
+depends=(lode plymouth)
+
+package() {
+    cd "$LONA_DIR/packages/lonaos/files"
+    install -Dm644 os-release "$pkgdir/usr/share/lonaos/os-release"
+    sed -i "s/@VERSION@/$pkgver/g" "$pkgdir/usr/share/lonaos/os-release"
+    install -Dm644 lonaos-name.hook "$pkgdir/usr/share/libalpm/hooks/lonaos-name.hook"
+    install -Dm644 logo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/lonaos.svg"
+    install -Dm644 -t "$pkgdir/usr/share/plymouth/themes/lonaos" plymouth/*
+    install -Dm755 lona-graphics "$pkgdir/usr/lib/lonaos/lona-graphics"
+    install -Dm644 lona-graphics.service "$pkgdir/usr/lib/systemd/system/lona-graphics.service"
+    install -Dm644 10-lonaos.preset "$pkgdir/usr/lib/systemd/system-preset/10-lonaos.preset"
+    install -Dm644 90_lonaos.gschema.override "$pkgdir/usr/share/glib-2.0/schemas/90_lonaos.gschema.override"
+}

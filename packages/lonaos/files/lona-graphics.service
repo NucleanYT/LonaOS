@@ -1,0 +1,13 @@
+[Unit]
+Description=Driver for older NVIDIA cards
+After=systemd-udev-trigger.service systemd-modules-load.service
+Before=getty@tty1.service display-manager.service
+ConditionPathIsDirectory=/sys/bus/pci
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/lonaos/lona-graphics
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

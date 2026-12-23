@@ -1,0 +1,12 @@
+# The name of the system belongs to Arch's "filesystem" package; this puts LonaOS back whenever that is installed or updated.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/os-release
+Target = usr/share/lonaos/os-release
+
+[Action]
+Description = This is LonaOS...
+When = PostTransaction
+Exec = /usr/bin/install -m644 /usr/share/lonaos/os-release /usr/lib/os-release

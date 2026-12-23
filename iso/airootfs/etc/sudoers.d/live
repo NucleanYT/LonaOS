@@ -1,0 +1,2 @@
+# On the USB stick there is no password. The installed LonaOS will ask for one.
+%wheel ALL=(ALL:ALL) NOPASSWD: ALL

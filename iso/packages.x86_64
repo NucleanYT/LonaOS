@@ -1,0 +1,72 @@
+# the system
+base
+linux
+linux-firmware
+amd-ucode
+intel-ucode
+mkinitcpio
+mkinitcpio-archiso
+syslinux
+sudo
+nano
+less
+curl
+unzip
+htop
+fastfetch
+pciutils
+usbutils
+arch-install-scripts
+bash-completion
+# LonaOS and its desktop, from packages/
+lonaos
+lode
+# internet, Bluetooth, power
+networkmanager
+wpa_supplicant
+wireless-regdb
+bluez
+bluez-utils
+upower
+power-profiles-daemon
+# sound
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
+sof-firmware
+alsa-ucm-conf
+rtkit
+# graphics
+mesa
+vulkan-radeon
+vulkan-intel
+vulkan-nouveau
+intel-media-driver
+nvidia-open
+nvidia-utils
+libva-nvidia-driver
+xorg-xwayland
+# drives and phones
+gvfs
+gvfs-mtp
+udisks2
+dosfstools
+exfatprogs
+btrfs-progs
+ntfs-3g
+# apps
+nautilus
+foot
+firefox
+loupe
+papers
+showtime
+gnome-text-editor
+gnome-calculator
+file-roller
+xdg-user-dirs
+# fonts
+inter-font
+noto-fonts
+noto-fonts-emoji

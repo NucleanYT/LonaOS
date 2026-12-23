@@ -1,0 +1,10 @@
+# remove from airootfs! Only runs while the image is made: prepares the languages in /etc/locale.gen.
+[Trigger]
+Operation = Install
+Type = Package
+Target = glibc
+
+[Action]
+Description = Preparing languages...
+When = PostTransaction
+Exec = /usr/bin/locale-gen

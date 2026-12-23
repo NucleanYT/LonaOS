@@ -1,0 +1,4 @@
+# LonaOS's icons and pointer for apps like Files, only in LoDE. A second desktop keeps its own.
+[org.gnome.desktop.interface:LoDE]
+icon-theme='Lona'
+cursor-theme='Lona'

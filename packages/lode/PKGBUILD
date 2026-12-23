@@ -1,0 +1,41 @@
+# LoDE, the Lona Desktop Environment, for every user of the computer.
+# Set LODE_SRC to a folder with LoDE's code to build that instead of the newest one on GitHub.
+pkgname=lode
+pkgver=$(cat "${LODE_SRC:?build.sh sets this}/VERSION")
+pkgrel=1
+pkgdesc="Lona Desktop Environment"
+arch=(x86_64)
+url="https://github.com/NucleanYT/LoDE"
+license=(custom)
+_hypr=$(pacman -Q hyprland | cut -d' ' -f2)
+depends=("hyprland>=0.57" quickshell qt6-wayland qt6-svg inter-font git grim slurp wl-clipboard hypridle hyprsunset xdg-utils
+         pacman-contrib fakeroot gcc pkgconf brightnessctl playerctl pipewire wireplumber hyprpolkitagent xdg-desktop-portal-hyprland
+         xdg-desktop-portal-gtk nautilus foot networkmanager bluez upower)
+options=(!strip !debug)
+source=("colloid::git+https://github.com/vinceliuice/Colloid-icon-theme.git")
+sha256sums=(SKIP)
+
+build() {
+    # the plugin behind the minimise button, made for the Hyprland that comes with this LonaOS
+    g++ -shared -fPIC -O2 -std=c++2c $(pkg-config --cflags hyprland pixman-1 libdrm) "$LODE_SRC/plugin/lode-minimize.cpp" -o lode-minimize.so
+    echo "hyprland $_hypr $(cksum < "$LODE_SRC/plugin/lode-minimize.cpp")" > built-for
+}
+
+package() {
+    local d="$pkgdir/usr/share"
+    install -d "$d/lode" "$d/icons"
+    cp -r "$LODE_SRC"/{shell,hypr,plugin,tools} "$d/lode/"
+    cp -a "$LODE_SRC"/icons/{Lona,Lona-dark} "$d/icons/"
+    # (pacman makes the icon cache itself, so its installer doesn't have to)
+    mkdir -p nothing; ln -sf /usr/bin/true nothing/gtk-update-icon-cache
+    (cd colloid && PATH="$srcdir/nothing:$PATH" HOME="$srcdir" ./install.sh -t grey -d "$d/icons" >/dev/null)
+    find "$pkgdir" -name icon-theme.cache -delete
+    install -Dm755 "$LODE_SRC/bin/lode-session" "$pkgdir/usr/bin/lode-session"
+    install -Dm644 "$LODE_SRC/session/lode.desktop" "$d/wayland-sessions/lode.desktop"
+    sed -i 's|^Exec=.*|Exec=/usr/bin/lode-session|' "$d/wayland-sessions/lode.desktop"
+    install -d "$d/applications"
+    sed 's|@SHELL@|/usr/share/lode/shell|' "$LODE_SRC/apps/lode-settings.desktop" > "$d/applications/lode-settings.desktop"
+    install -Dm755 lode-minimize.so "$pkgdir/usr/lib/lode/lode-minimize.so"
+    install -Dm644 built-for "$pkgdir/usr/lib/lode/built-for"
+    chown -R root:root "$pkgdir"; chmod -R u=rwX,go=rX "$pkgdir"; chmod 755 "$pkgdir/usr/bin/lode-session"
+}

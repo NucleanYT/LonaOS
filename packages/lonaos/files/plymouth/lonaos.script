@@ -1,0 +1,39 @@
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+w = Window.GetWidth(); h = Window.GetHeight(); x0 = Window.GetX(); y0 = Window.GetY();
+
+size = Math.Int(h * 0.13);
+if (size < 72) size = 72;
+logo.image = Image("logo.png").Scale(size, size);
+logo.sprite = Sprite(logo.image);
+logo.sprite.SetPosition(x0 + (w - size) / 2, y0 + h * 0.42 - size / 2, 10);
+
+track.image = Image("track.png");
+track.x = x0 + (w - track.image.GetWidth()) / 2;
+track.y = y0 + h * 0.62;
+track.sprite = Sprite(track.image);
+track.sprite.SetPosition(track.x, track.y, 10);
+run.image = Image("line.png");
+run.sprite = Sprite(run.image);
+room = track.image.GetWidth() - run.image.GetWidth();
+
+t = 0;
+fun refresh_callback() {
+    global.t += 1 / 50;
+    run.sprite.SetPosition(track.x + room * (0.5 - 0.5 * Math.Cos(t * 3.0)), track.y, 11);
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+# the password for an encrypted disk
+fun password_callback(prompt, bullets) {
+    line = "";
+    for (i = 0; i < bullets; i++) line += "• ";
+    ask.sprite = Sprite(Image.Text(prompt, 0.7, 0.7, 0.72));
+    ask.sprite.SetPosition(x0 + w / 2 - ask.sprite.GetImage().GetWidth() / 2, y0 + h * 0.7, 12);
+    dots.image = Image.Text(line, 1, 1, 1);
+    dots.sprite = Sprite(dots.image);
+    dots.sprite.SetPosition(x0 + w / 2 - dots.image.GetWidth() / 2, y0 + h * 0.75, 12);
+}
+Plymouth.SetDisplayPasswordFunction(password_callback);
+fun normal_callback() { ask = 0; dots = 0; }
+Plymouth.SetDisplayNormalFunction(normal_callback);

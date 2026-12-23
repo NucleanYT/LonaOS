@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=LonaOS
+Description=The LonaOS logo and a line that runs to and fro, like the one under an app that starts
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/lonaos
+ScriptFile=/usr/share/plymouth/themes/lonaos/lonaos.script

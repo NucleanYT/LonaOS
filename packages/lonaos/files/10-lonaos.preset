@@ -1,0 +1,18 @@
+# LonaOS uses NetworkManager. Without this, systemd turns its own network services on as well at the first start.
+disable systemd-networkd.service
+disable systemd-networkd.socket
+disable systemd-networkd-varlink.socket
+disable systemd-networkd-varlink-metrics.socket
+disable systemd-networkd-resolve-hook.socket
+disable systemd-networkd-wait-online.service
+disable systemd-network-generator.service
+disable systemd-resolved.service
+disable systemd-resolved-varlink.socket
+disable systemd-resolved-monitor.socket
+disable systemd-homed.service
+disable systemd-homed-activate.service
+enable NetworkManager.service
+enable NetworkManager-dispatcher.service
+enable bluetooth.service
+enable power-profiles-daemon.service
+enable lona-graphics.service

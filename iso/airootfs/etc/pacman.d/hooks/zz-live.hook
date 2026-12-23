@@ -1,0 +1,10 @@
+# remove from airootfs! Only runs while the image is made: clears away copies of files that the recipe already has.
+[Trigger]
+Operation = Install
+Type = Package
+Target = *
+
+[Action]
+Description = Tidying up...
+When = PostTransaction
+Exec = /bin/sh -c "find /etc -name '*.pacnew' -delete"
