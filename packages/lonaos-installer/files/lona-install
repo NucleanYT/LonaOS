@@ -398,6 +398,7 @@ def check(a):
     if not a.get("layouts") or not all(re.fullmatch(r"[a-z]{2,3}", x) for x in a["layouts"]): raise Stop("That keyboard isn't known.")
     if ".." in a.get("zone", "..") or not os.path.isfile("/usr/share/zoneinfo/" + a["zone"]): raise Stop("That time zone isn't known.")
     if a.get("desktop") not in ("", "kde", "gnome", "cinnamon", "xfce"): raise Stop("That desktop isn't known.")
+    a["windows"] = a.get("windows") is True
 
 
 def install(a):
@@ -431,12 +432,17 @@ def install(a):
         chroot("systemctl", "set-default", "graphical.target")
         say(0.78, "Making it start")
         start_up(a, disk, esp)
-        note = ""
-        if a["desktop"]:
-            say(0.86, "Getting the second desktop (this can take a while)")
-            p = subprocess.run(["arch-chroot", TARGET, "/usr/lib/lonaos/lona-desktop", "add", a["desktop"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        # what has to be downloaded. LonaOS itself is complete by now, so when one of these fails, only say so
+        missed = []
+        for wanted, at, text, tool, name, page in (
+                (a["windows"], 0.85, "Getting Windows apps ready", ["lona-windows", "add"], "Windows apps", "Windows apps"),
+                (a["desktop"], 0.90 if a["windows"] else 0.86, "Getting the second desktop (this can take a while)", ["lona-desktop", "add", a["desktop"]], "the second desktop", "Second desktop")):
+            if not wanted: continue
+            say(at, text)
+            p = subprocess.run(["arch-chroot", TARGET, "/usr/lib/lonaos/" + tool[0], *tool[1:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
             log(p.stdout[-6000:])
-            if p.returncode: note = "LonaOS is installed, but the second desktop could not be downloaded. You can add it later in Settings, Second desktop."
+            if p.returncode: missed.append((name, page))
+        note = f"LonaOS is installed, but {' and '.join(n for n, _ in missed)} could not be downloaded. You can add {'them' if len(missed) > 1 else 'it'} later in Settings, under {' and '.join(p for _, p in missed)}." if missed else ""
         say(0.97, "Finishing")
         shutil.copy(LOG, TARGET + LOG)
         os.chmod(TARGET + LOG, 0o600)

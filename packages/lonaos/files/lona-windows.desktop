@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Windows apps
+Comment=Opens programs made for Windows
+Exec=/usr/lib/lonaos/lona-windows open %f
+Icon=application-x-ms-dos-executable
+NoDisplay=true
+StartupNotify=false
+MimeType=application/vnd.microsoft.portable-executable;application/x-ms-dos-executable;application/x-msdownload;application/x-msi;application/x-bat;application/x-ms-shortcut;

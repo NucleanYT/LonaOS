@@ -16,7 +16,7 @@ free=$(df --output=avail -BG "$WORK" | tail -1 | tr -dc 0-9)
 [ "$free" -ge 25 ] || [ -n "${LONA_WORK:-}" ] || die "there are only $free GB free here, and it needs about 25."
 
 say "1/4  Tools"
-sudo pacman -S --needed archiso base-devel git grub hyprland pixman libdrm inter-font
+sudo pacman -S --needed archiso base-devel git grub hyprland pixman libdrm inter-font python-fonttools ttf-liberation
 have=$(pacman -Q hyprland | cut -d' ' -f2); newest=$(pacman -Si hyprland | sed -n 's/^Version *: //p' | head -1)
 [ "$have" = "$newest" ] || die "your Hyprland is $have and Arch has $newest. Update first with: sudo pacman -Syu"
 

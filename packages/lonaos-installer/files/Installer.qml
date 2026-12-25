@@ -10,7 +10,7 @@ ShellRoot {
     id: app
     readonly property bool demo: Quickshell.env("LONA_DEMO") !== null && Quickshell.env("LONA_DEMO") !== ""
     readonly property string tool: "/usr/lib/lonaos/lona-install"
-    readonly property var steps: ["Language", "Disk", "You", "Second desktop", "Check", "Install"]
+    readonly property var steps: ["Language", "Disk", "You", "Second desktop", "Windows apps", "Check", "Install"]
     property int step: demo ? Number(Quickshell.env("LONA_DEMO")) || 0 : 0
 
     // ---------- the answers
@@ -26,6 +26,7 @@ ShellRoot {
     property string again: ""
     property bool autologin: false
     property string desktop: ""
+    property bool windows: false        // open .exe files, with Wine
     property bool sure: false
 
     // ---------- what there is
@@ -77,7 +78,8 @@ ShellRoot {
         if (step === 1) return picked && way ? "" : "Pick where LonaOS goes"
         if (step === 2) return !user ? "Type your name" : !/^[a-z_][a-z0-9_-]{0,30}$/.test(user) || ["root", "lona", "greeter", "nobody"].includes(user) ? "That user name can't be used" : !/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(computer) ? "That computer name can't be used" : password.length < 4 ? "Pick a password of 4 or more characters" : password !== again ? "The two passwords are different" : ""
         if (step === 3) return desktop && !online ? "A second desktop needs internet" : ""
-        if (step === 4) return way === "disk" && !sure ? "Confirm that the disk may be erased" : ""
+        if (step === 4) return windows && !online ? "Windows apps need internet" : ""
+        if (step === 5) return way === "disk" && !sure ? "Confirm that the disk may be erased" : ""
         return "-"
     }
 
@@ -87,9 +89,9 @@ ShellRoot {
     property string trouble: ""
     property string note: ""
     property bool finished: false
-    readonly property bool working: step === 5 && !finished && !trouble
+    readonly property bool working: step === 6 && !finished && !trouble
     function start(): void {
-        step = 5; part = 0; trouble = ""; finished = false
+        step = 6; part = 0; trouble = ""; finished = false
         if (demo) { demoRun.start(); return }
         work.running = true
     }
@@ -100,7 +102,7 @@ ShellRoot {
         stdinEnabled: true
         onStarted: {
             write(JSON.stringify({ way: app.way, disk: app.disk, id: app.picked.id, language: app.language, layouts: app.layouts, zone: app.zone, name: app.fullName, user: app.user,
-                computer: app.computer, password: app.password, autologin: app.autologin, desktop: app.desktop }) + "\n")
+                computer: app.computer, password: app.password, autologin: app.autologin, desktop: app.desktop, windows: app.windows }) + "\n")
             stdinEnabled = false        // that was everything
             app.password = app.again = ""
         }
@@ -189,7 +191,7 @@ ShellRoot {
                                 Label { anchors.centerIn: parent; text: parent.parent.past ? "✓" : index + 1; font { pixelSize: 11; weight: Font.Bold } color: parent.parent.past || index === app.step ? Theme.tone("white") : Theme.muted }
                             }
                             Label { x: 46; anchors.verticalCenter: parent.verticalCenter; text: modelData; font.weight: index === app.step ? Font.DemiBold : Font.Normal; color: index > app.step ? Theme.muted : Theme.ink }
-                            MouseArea { anchors.fill: parent; enabled: parent.past && app.step < 5; cursorShape: Qt.PointingHandCursor; onClicked: app.step = index }
+                            MouseArea { anchors.fill: parent; enabled: parent.past && app.step < 6; cursorShape: Qt.PointingHandCursor; onClicked: app.step = index }
                         }
                     }
                 }
@@ -316,7 +318,19 @@ ShellRoot {
 
                 // 5
                 ColumnLayout {
-                    visible: app.step === 4; Layout.fillWidth: true; spacing: 14
+                    visible: app.step === 4; Layout.fillWidth: true; spacing: 10
+                    SetTitle { text: "Want to open Windows apps?" }
+                    SetNote { Layout.bottomMargin: 4; text: "LonaOS can open many programs made for Windows, like .exe and .msi files, with a double-click. It's your choice, and you can change it later in Settings." }
+                    Pickable { title: "No"; hint: "Keeps LonaOS small. You can turn it on later in Settings"; on: !app.windows; onClicked: app.windows = false }
+                    Pickable { title: "Yes, open Windows apps"; hint: "Downloads about 210 MB, and takes about 1.5 GB on the disk"; on: app.windows; can: app.online; onClicked: app.windows = true }
+                    SetNote { visible: app.online; text: "Not everything works: games with anti-cheat, programs with their own drivers and the newest Office usually don't." }
+                    SetNote { visible: !app.online; text: "This is downloaded, and there is no internet right now. Connect with Win + A and press Look again, or turn it on later in Settings." }
+                    SetButton { visible: !app.online; text: "Look again"; onClicked: app.look() }
+                }
+
+                // 6
+                ColumnLayout {
+                    visible: app.step === 5; Layout.fillWidth: true; spacing: 14
                     SetTitle { text: "Is this right?" }
                     SetGroup {
                         SetRow { text: "Disk"; Label { text: app.picked ? app.picked.name + ", " + app.size(app.picked.size) : ""; color: Theme.muted } }
@@ -329,6 +343,7 @@ ShellRoot {
                         SetRow { text: "You"; Label { text: (app.fullName || app.user) + " (" + app.user + ") on " + app.computer; color: Theme.muted } }
                         SetRow { text: "Language and time"; Label { text: (app.languages.find(l => l[0] === app.language) ?? ["", ""])[1] + ", " + app.zone.replace(/_/g, " "); color: Theme.muted } }
                         SetRow { text: "Second desktop"; Label { text: (app.desktopList.find(d => d[0] === app.desktop) ?? ["", ""])[1]; color: Theme.muted } }
+                        SetRow { text: "Windows apps"; Label { text: app.windows ? "Yes" : "No"; color: Theme.muted } }
                     }
                     Pickable {
                         visible: app.way === "disk"; danger: (app.picked?.parts.length ?? 0) > 0
@@ -339,9 +354,9 @@ ShellRoot {
                     SetNote { visible: app.way === "beside" && (app.picked?.windows ?? false); text: "If Windows uses BitLocker, have its recovery key ready: Windows may ask for it once, because the start-up menu changes. You can find it at account.microsoft.com/devices/recoverykey." }
                 }
 
-                // 6
+                // 7
                 ColumnLayout {
-                    visible: app.step === 5; Layout.fillWidth: true; spacing: 14
+                    visible: app.step === 6; Layout.fillWidth: true; spacing: 14
                     Image { Layout.topMargin: 40; Layout.alignment: Qt.AlignHCenter; sourceSize: Qt.size(192, 192); source: Theme.asset("lonaos.svg"); Layout.preferredWidth: 88; Layout.preferredHeight: 88 }
                     SetTitle { Layout.topMargin: 10; Layout.alignment: Qt.AlignHCenter; text: app.trouble ? "It didn't work" : app.finished ? "LonaOS is installed" : "Installing LonaOS" }
                     Rectangle {
@@ -369,14 +384,14 @@ ShellRoot {
         Rectangle {
             id: foot
             anchors { left: side.right; right: parent.right; bottom: parent.bottom }
-            height: app.step < 5 ? 66 : 0; visible: height > 0; color: Theme.tone("#f5f5f7")
+            height: app.step < 6 ? 66 : 0; visible: height > 0; color: Theme.tone("#f5f5f7")
             Rectangle { width: parent.width; height: 1; color: Theme.tone("#e0e0e5") }
             RowLayout {
                 anchors { fill: parent; leftMargin: 34; rightMargin: 24 }
                 spacing: 10
                 Label { Layout.fillWidth: true; text: app.missing === "-" ? "" : app.missing; color: Theme.muted; font.pixelSize: 13 }
                 SetButton { visible: app.step > 0; text: "Back"; onClicked: app.step-- }
-                SetButton { strong: true; enabled: app.missing === ""; text: app.step === 4 ? "Install" : "Next"; onClicked: app.step === 4 ? app.start() : app.step++ }
+                SetButton { strong: true; enabled: app.missing === ""; text: app.step === 5 ? "Install" : "Next"; onClicked: app.step === 5 ? app.start() : app.step++ }
             }
         }
     }

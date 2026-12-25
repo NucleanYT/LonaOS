@@ -1,0 +1,129 @@
+#!/bin/bash
+# Windows apps on LonaOS, through Wine. It's optional: the installer asks, and Settings can turn it on or off later.
+#   lona-windows status           prints  on|off  and  new|ready|old (ready, but Wine was updated since)
+#   lona-windows add              gets it (needs internet; run it as root)
+#   lona-windows remove           takes it away again (run it as root). The apps themselves stay in your home folder
+#   lona-windows open FILE        what a double-click does: asks first when the file is new, prepares, and runs it
+#   lona-windows apps | config | drive | reset | park
+set -uo pipefail
+: "${HOME:=/root}"
+STATE=/var/lib/lonaos
+PKGS=(wine wine-mono wine-gecko gnutls libpulse sdl2-compat libxcomposite libxinerama)
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"; SAVE="${XDG_STATE_HOME:-$HOME/.local/state}/lonaos"
+export WINEPREFIX="$DATA/lonaos/windows" WINEDEBUG="${WINEDEBUG:-fixme-all}"
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-LoDE}"      # without it Wine makes no entries in Start
+START="$DATA/applications/wine"; PARKED="$DATA/lonaos/windows-start"; LOG="$SAVE/windows.log"; TRUST="$SAVE/windows-trusted"
+READY="$WINEPREFIX/.lonaos-ready"
+# which Wine it was made ready for (Wine looks at the same date), and which version of our own changes. Raise the first number when "tune" changes
+NOW="1 $(stat -c %Y /usr/share/wine/wine.inf 2>/dev/null)"
+
+ready() { [ "$(cat "$READY" 2>/dev/null)" = "$NOW" ]; }
+have() { command -v wine >/dev/null; }
+root() { [ "$(id -u)" = 0 ] || { echo "Run this with sudo." >&2; exit 1; }; }
+user() { [ "$(id -u)" != 0 ] || { echo "Run this as yourself, without sudo." >&2; exit 1; }; mkdir -p "$SAVE" "$DATA/lonaos"; }
+need() { have || { echo "Windows apps are turned off. Turn them on in Settings." >&2; exit 3; }; }
+window() { LONA_WIN="$1" LONA_FILE="${2:-}" LONA_WHY="${3:-}" exec qs -n -p /usr/share/lode/shell/WindowsApp.qml >/dev/null 2>&1; }
+# a file counts as the same one as long as its place, size and date are
+mark() { stat -c '%s %Y %n' -- "$1"; }
+
+waits() { [ -e "$READY" ] || return 1; timeout 1 wineserver -w 9>&-; [ $? = 124 ]; }
+prepare() {
+    # entries in Start that were put away when Windows apps were turned off
+    if [ -d "$PARKED" ] && [ ! -e "$START" ]; then mkdir -p "$(dirname "$START")"; mv "$PARKED" "$START"; fi
+    ready && return 0
+    exec 9>"$SAVE/windows.lock"; flock 9; ready && return 0
+    # Wine was updated while one of its apps is still open: that has to wait until the app is closed
+    ! waits || return 0
+    # your own Documents, Pictures and so on have to be there first: Wine links to them, and else it makes its own on drive C:
+    command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update 2>/dev/null
+    local d p; for d in DESKTOP DOCUMENTS DOWNLOAD PICTURES MUSIC VIDEOS TEMPLATES; do p=$(xdg-user-dir $d 2>/dev/null); [ -z "$p" ] || [ "$p" = "$HOME" ] || mkdir -p "$p"; done
+    mkdir -p "$WINEPREFIX"
+    # without a screen, so that Wine can't put its own "please wait" box over our window
+    DISPLAY="" WAYLAND_DISPLAY=none WINEDLLOVERRIDES="winemenubuilder.exe=d" wineboot -u >"$LOG" 2>&1 9>&- || return 1
+    tune > "$WINEPREFIX/lonaos.reg"
+    DISPLAY="" WAYLAND_DISPLAY=none wine regedit /S "$WINEPREFIX/lonaos.reg" >>"$LOG" 2>&1 9>&-; rm -f "$WINEPREFIX/lonaos.reg"
+    wineserver -w 9>&-
+    [ -f "$WINEPREFIX/system.reg" ] && [ -d "$WINEPREFIX/drive_c/windows/system32" ] || return 1
+    echo "$NOW" > "$READY"
+}
+tune() {
+    # Windows programs may not take over your files (like opening every .txt in Notepad), and text gets smooth edges
+    printf '%s\r\n' 'REGEDIT4' '' '[HKEY_CURRENT_USER\Software\Wine\FileOpenAssociations]' '"Enable"="N"' '' \
+        '[HKEY_CURRENT_USER\Control Panel\Desktop]' '"FontSmoothing"="2"' '"FontSmoothingType"=dword:00000002' '"FontSmoothingGamma"=dword:00000578' '"FontSmoothingOrientation"=dword:00000001' ''
+    # Wine's own Tahoma has no Greek letters, only boxes. Lona Sans (Liberation Sans with smooth edges, see make-fonts.py) has Greek and Cyrillic, and is as wide as Arial
+    local n d; printf '%s\r\n' '[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes]'
+    for n in 'MS Shell Dlg' 'MS Shell Dlg 2' 'Tahoma' 'MS Sans Serif' 'Microsoft Sans Serif'; do printf '"%s"="Lona Sans"\r\n' "$n"; done
+    # these are only used as long as the real font isn't there
+    printf '%s\r\n' '' '[HKEY_CURRENT_USER\Software\Wine\Fonts\Replacements]'
+    for n in 'Arial' 'Segoe UI' 'Calibri' 'Verdana' 'Trebuchet MS'; do printf '"%s"="Lona Sans"\r\n' "$n"; done
+    for n in 'Courier New' 'Consolas' 'Lucida Console' 'Cascadia Mono'; do printf '"%s"="Lona Mono"\r\n' "$n"; done
+    for n in 'Times New Roman' 'Cambria' 'Georgia'; do printf '"%s"="Lona Serif"\r\n' "$n"; done
+    # signs that these don't have (like a check mark or a cross) come from here
+    printf '%s\r\n' '' '[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink]'
+    d=$(printf '%s\0' 'NotoSansSymbols2-Regular.ttf,Noto Sans Symbols 2' 'NotoSansSymbols-Regular.ttf,Noto Sans Symbols' '' | od -An -v -tx1 | tr -d '\n' | sed 's/^ //; s/ /,/g')
+    for n in 'Lona Sans' 'Lona Serif' 'Lona Mono'; do printf '"%s"=hex(7):%s\r\n' "$n" "$d"; done
+}
+
+# is this .exe something that can run at all? Says why not
+wrong() {
+    case "${1,,}" in *.exe) ;; *) return 1 ;; esac
+    [ "$(head -c 2 -- "$1")" = MZ ] || { echo "This isn't a real Windows app. The download may have gone wrong, so try to download it again."; return 0; }
+    local at sign kind; at=$(od -An -tu4 -j60 -N4 -- "$1" 2>/dev/null | tr -d ' '); [ -n "$at" ] || at=0
+    sign=$(od -An -tx1 -j"$at" -N4 -- "$1" 2>/dev/null | tr -d ' '); kind=$(od -An -tx2 -j$((at + 4)) -N2 -- "$1" 2>/dev/null | tr -d ' ')
+    case "$sign" in 50450000) ;; 4e45*|4c45*|4c58*) echo "It was made for a very old Windows, from before 1995."; return 0 ;; *) echo "The file is damaged, or it isn't a Windows app. Try to download it again."; return 0 ;; esac
+    case "$kind" in 014c|8664) return 1 ;; aa64|01c4) echo "It was made for computers with an ARM processor. Look for the x64 or 64-bit one on the maker's website." ;; *) echo "It was made for another kind of computer." ;; esac
+}
+
+start() {
+    local f="$1" why=""
+    cd "$(dirname "$f")" || exit 1
+    wine start /wait /unix "$f" >"$LOG" 2>&1; local code=$?
+    [ "$code" = 0 ] && return 0
+    # only speak up about things that are certain; many installers also end like this when you press Cancel
+    local dll; dll=$(grep -oiE 'Library [^ ]+\.dll .*not found' "$LOG" | head -1 | cut -d' ' -f2)
+    if grep -qiE 'bad exe format|not a valid|c000007b|ERROR_BAD_EXE' "$LOG"; then why="The file is damaged, or it was made for another kind of computer."
+    elif [ -n "$dll" ]; then why="It needs a part that is missing here: $dll. Sometimes the maker's website has it."
+    elif grep -qiE 'unhandled (page fault|exception)|c0000005' "$LOG"; then why="It crashed. Some Windows apps don't work outside Windows."
+    fi
+    [ -z "$why" ] || window failed "$f" "$why"
+    return "$code"
+}
+
+case "${1:-}" in
+status) have && echo on || echo off; if ready; then echo ready; elif [ -e "$READY" ]; then echo old; else echo new; fi ;;
+add)
+    root; before=$(mktemp); pacman -Qqe | sort > "$before"
+    # -Syu: Arch wants everything updated together, never just one part
+    pacman -Syu --noconfirm --needed "${PKGS[@]}" || { rm -f "$before"; exit 1; }
+    # remember what came with it, so that "remove" takes away only that
+    mkdir -p "$STATE"; pacman -Qqe | sort | comm -13 "$before" - > "$STATE/windows.new"; rm -f "$before"
+    cat "$STATE/windows.new" "$STATE/windows" 2>/dev/null | sort -u > "$STATE/windows.all"; mv "$STATE/windows.all" "$STATE/windows"; rm -f "$STATE/windows.new" ;;
+remove)
+    root; [ -s "$STATE/windows" ] || { echo "Wine wasn't added by LonaOS, so remove it with pacman yourself." >&2; exit 1; }
+    mapfile -t gone < <(comm -12 "$STATE/windows" <(pacman -Qqe | sort))
+    if [ ${#gone[@]} -gt 0 ]; then pacman -Rns "${gone[@]}" || exit 1; fi
+    rm -f "$STATE/windows" ;;
+open)
+    user; f=$(readlink -f -- "${2:-}"); [ -f "$f" ] || { echo "That file isn't there." >&2; exit 1; }
+    have || window off "$f"
+    if why=$(wrong "$f"); then window failed "$f" "$why"; fi
+    grep -qxF -- "$(mark "$f")" "$TRUST" 2>/dev/null || window ask "$f"
+    ready || waits || window prepare "$f"
+    prepare; start "$f" ;;
+trust) user; f=$(readlink -f -- "${2:-}"); [ -f "$f" ] && { grep -qxF -- "$(mark "$f")" "$TRUST" 2>/dev/null || mark "$f" >> "$TRUST"; } ;;
+prepare) user; need; prepare ;;
+apps) user; need; prepare && wine uninstaller >/dev/null 2>&1 ;;
+config) user; need; prepare && wine winecfg >/dev/null 2>&1 ;;
+drive) user; mkdir -p "$WINEPREFIX/drive_c"; exec xdg-open "$WINEPREFIX/drive_c" ;;
+reset)      # the apps and what they saved on their drive C: go. Your own folders are only linked from there, so they stay
+    user; have && { wineserver -k 2>/dev/null; wineserver -w 2>/dev/null; }
+    # should there be a folder with documents that isn't a link, bring what is in it home first
+    for d in "$WINEPREFIX"/drive_c/users/*/{Desktop,Documents,Downloads,Pictures,Music,Videos}; do
+        [ -d "$d" ] && [ ! -L "$d" ] && [ -n "$(find "$d" -type f ! -name desktop.ini -print -quit)" ] || continue
+        to="$HOME/From Windows apps/$(basename "$d")"; mkdir -p "$to"; cp -an "$d/." "$to/" || { echo "Your files in $d could not be saved, so nothing was erased." >&2; exit 1; }
+    done
+    case "$WINEPREFIX" in */lonaos/windows) rm -rf --one-file-system -- "$WINEPREFIX" "$START" "$PARKED" ;; esac ;;
+park)       # their entries in Start do nothing without Wine, so put them away until it's back
+    user; have || { [ -d "$START" ] && [ ! -e "$PARKED" ] && mv "$START" "$PARKED"; true; } ;;
+*) sed -n '2,8p' "$0"; exit 2 ;;
+esac

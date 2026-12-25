@@ -1,0 +1,8 @@
+# LonaOS: what opens Windows files. What you pick yourself, in Settings or in Files, comes before this.
+[Default Applications]
+application/vnd.microsoft.portable-executable=lona-windows.desktop
+application/x-ms-dos-executable=lona-windows.desktop
+application/x-msdownload=lona-windows.desktop
+application/x-msi=lona-windows.desktop
+application/x-bat=lona-windows.desktop
+application/x-ms-shortcut=lona-windows.desktop

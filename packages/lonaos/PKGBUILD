@@ -5,9 +5,10 @@ pkgrel=1
 pkgdesc="LonaOS name, logo and start-up screen"
 arch=(any)
 url="https://github.com/NucleanYT/LonaOS"
-license=(custom)
+license=(custom OFL-1.1)
 depends=(lode plymouth greetd zram-generator)
-backup=(etc/xdg/fastfetch/config.jsonc)
+makedepends=(python-fonttools ttf-liberation)
+backup=(etc/xdg/fastfetch/config.jsonc etc/xdg/mimeapps.list)
 
 package() {
     cd "$LONA_DIR/packages/lonaos/files"
@@ -32,6 +33,15 @@ package() {
     install -Dm755 09_lonaos "$pkgdir/etc/grub.d/09_lonaos"
     # a second desktop, memory that lasts longer, and the start-up menu of an installed LonaOS
     install -Dm755 lona-desktop "$pkgdir/usr/lib/lonaos/lona-desktop"
+    # Windows apps: the tool, what a double-click does, and its little window
+    install -Dm755 lona-windows "$pkgdir/usr/lib/lonaos/lona-windows"
+    install -Dm644 lona-windows.desktop "$pkgdir/usr/share/applications/lona-windows.desktop"
+    install -Dm644 mimeapps.list "$pkgdir/etc/xdg/mimeapps.list"
+    # letters for them: Wine's own have no Greek
+    python3 make-fonts.py /usr/share/fonts/liberation "$pkgdir/usr/share/fonts/lonaos"
+    chmod 644 "$pkgdir"/usr/share/fonts/lonaos/*
+    install -Dm644 /usr/share/licenses/ttf-liberation/LICENSE "$pkgdir/usr/share/licenses/lonaos/fonts-LICENSE"
+    install -Dm644 shell/WindowsApp.qml "$pkgdir/usr/share/lode/shell/WindowsApp.qml"
     install -Dm644 zram-generator.conf "$pkgdir/usr/lib/systemd/zram-generator.conf.d/lonaos.conf"
     install -d "$pkgdir/usr/share/grub/themes/lonaos"
     install -m644 -t "$pkgdir/usr/share/grub/themes/lonaos" "$LONA_DIR"/iso/grub/themes/lonaos/*

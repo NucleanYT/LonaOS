@@ -2,5 +2,6 @@
 # Shows the login screen: Hyprland with just Greeter.qml in it.
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=LoDE:Hyprland XCURSOR_THEME=Lona XCURSOR_SIZE=24 QS_ICON_THEME=Lona
 export XDG_CACHE_HOME=/var/cache/lonaos-greeter XDG_STATE_HOME=/var/cache/lonaos-greeter XDG_CONFIG_HOME=/var/cache/lonaos-greeter HOME=/var/cache/lonaos-greeter
+ulimit -c 0      # start-hyprland aborts when the login screen closes; saving a report about that each time only slows down logging in
 cd /; if command -v start-hyprland >/dev/null; then exec start-hyprland -- -c /usr/share/lonaos/greeter.lua > /dev/null 2>&1; fi
 exec Hyprland -c /usr/share/lonaos/greeter.lua > /dev/null 2>&1
