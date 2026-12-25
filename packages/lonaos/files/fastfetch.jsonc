@@ -1,0 +1,23 @@
+// What fastfetch shows on LonaOS: the logo, and its usual lines with LoDE added.
+// Want your own? Put it in ~/.config/fastfetch/config.jsonc, which comes before this one.
+{
+    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
+    "logo": {
+        "type": "file",
+        "source": "/usr/share/lonaos/fastfetch-logo.txt",
+        "color": { "1": "default" },
+        "padding": { "top": 1, "left": 2, "right": 4 }
+    },
+    "display": { "color": { "keys": "default", "title": "default" } },
+    "modules": [
+        "title", "separator", "os", "host", "kernel", "uptime", "packages", "shell", "display",
+        {
+            // LoDE, or on another desktop what fastfetch itself finds
+            "type": "command",
+            "key": "Desktop Environment",
+            "text": "case $XDG_CURRENT_DESKTOP in LoDE*) echo LoDE $(sed -n 's/.*string version: .\\([0-9.]*\\).*/\\1/p' \"${LODE_SHELL:-/usr/share/lode/shell}/Theme.qml\" 2>/dev/null) ;; *) fastfetch -c none -l none --pipe true -s de 2>/dev/null | sed 's/^[^:]*: //' ;; esac"
+        },
+        "wm", "wmtheme", "theme", "icons", "font", "cursor", "terminal", "terminalfont",
+        "cpu", "gpu", "memory", "swap", "disk", "localip", "battery", "poweradapter", "locale", "break", "colors"
+    ]
+}

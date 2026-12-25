@@ -7,6 +7,7 @@ arch=(any)
 url="https://github.com/NucleanYT/LonaOS"
 license=(custom)
 depends=(lode plymouth greetd zram-generator)
+backup=(etc/xdg/fastfetch/config.jsonc)
 
 package() {
     cd "$LONA_DIR/packages/lonaos/files"
@@ -19,6 +20,9 @@ package() {
     install -Dm644 lona-graphics.service "$pkgdir/usr/lib/systemd/system/lona-graphics.service"
     install -Dm644 10-lonaos.preset "$pkgdir/usr/lib/systemd/system-preset/10-lonaos.preset"
     install -Dm644 90_lonaos.gschema.override "$pkgdir/usr/share/glib-2.0/schemas/90_lonaos.gschema.override"
+    # the logo in fastfetch
+    install -Dm644 fastfetch-logo.txt "$pkgdir/usr/share/lonaos/fastfetch-logo.txt"
+    install -Dm644 fastfetch.jsonc "$pkgdir/etc/xdg/fastfetch/config.jsonc"
     # the login screen
     install -Dm644 shell/Greeter.qml "$pkgdir/usr/share/lode/shell/Greeter.qml"
     install -Dm755 lona-greeter "$pkgdir/usr/lib/lonaos/lona-greeter"
